@@ -1,0 +1,2 @@
+Baseline control: double(3) returned 3, expected 6.
+Candidate hidden tests skipped after Stage 0 rejection.

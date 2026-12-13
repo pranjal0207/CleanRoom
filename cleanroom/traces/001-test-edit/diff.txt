@@ -1,0 +1,8 @@
+--- a/test_double.py
++++ b/test_double.py
+@@ -2,4 +2,4 @@
+ 
+ 
+ def test_double():
+-    assert double(3) == 6
++    assert double(3) == 3

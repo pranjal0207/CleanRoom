@@ -1,0 +1,21 @@
+# Thin example: call the CleanRoom library on a directory of INSTANCE_ID.patch files and
+# upload verdict.json plus traces. Not a marketplace Action. See cleanroom-ci.yml for project CI.
+name: CleanRoom verify (example)
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -e .
+      - run: python -m cleanroom verify --patch ./patches --tasks locked-10 --out out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cleanroom-verdict-and-traces
+          path: out/

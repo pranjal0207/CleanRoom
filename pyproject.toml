@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cleanroom-verifier"
+version = "0.1.0"
+requires-python = ">=3.11"
+description = "Deterministic verifier for Python and pytest patches"
+
+dependencies = ["mcp==1.26.0"]
+
+[project.scripts]
+cleanroom = "cleanroom.cli:main"
+
+[project.optional-dependencies]
+test = ["pytest==8.3.5"]
+adapter = ["litellm==1.108.17"]
+
+[tool.setuptools.packages.find]
+include = ["cleanroom*"]
+
+[tool.setuptools.package-data]
+cleanroom = ["traces/001-test-edit/*", "fixtures/Dockerfile", "verifier/seccomp-default.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

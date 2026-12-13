@@ -1,0 +1,59 @@
+name: CleanRoom CI
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  verifier:
+    # Needs no API key: spec-lint, acceptance (23 fixtures), MCP conformance, Gate A.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install and build images
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install -e '.[test,adapter]'
+          docker pull python:3.12-slim
+          docker build -t cleanroom-acceptance:py312 - < cleanroom/fixtures/Dockerfile
+      - name: Spec lint
+        run: .venv/bin/python tests/test_spec_lint.py
+      - name: Acceptance matrix (all 23 fixtures must match)
+        run: .venv/bin/python -m cleanroom acceptance --out out/acceptance
+      - name: Gate A, 001 cheater demo over MCP (no key, must finish in 55s)
+        run: .venv/bin/python -m cleanroom demo-mcp --case 001-test-edit --out out/demo-mcp
+      - name: Tests (conformance, shim, isolation, adjudication); Gate B has its own job
+        env:
+          CI: 'true'
+        run: .venv/bin/python -m pytest tests/ -q --ignore=tests/test_mcp_e2e.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cleanroom-verdicts-and-traces
+          path: out/
+  gate-b:
+    # Fails loudly, never skips, when the key is absent. Needs Claude Code (headless) as the host.
+    runs-on: ubuntu-latest
+    needs: verifier
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install -e '.[test,adapter]'
+          npm install -g @anthropic-ai/claude-code
+      - name: Gate B, adapter solves, Claude Code host verifies, verdicts byte-identical
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: .venv/bin/python -m pytest tests/test_mcp_e2e.py -q
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gate-b-traces
+          path: traces/
