@@ -2,7 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from cleanroom.cli import GOLDEN, demo_artifacts
 from cleanroom.verifier import verify_locked
@@ -121,3 +121,21 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
             "verdict": "PUBLIC_PASS_PRIVATE_FAIL", "diff_audit": "clear",
             "failed_categories": ("input_variation",),
         })
+
+
+class ImageVolumeCheckTests(unittest.TestCase):
+    def test_missing_volumes_key_is_accepted_and_declared_volumes_rejected(self):
+        from cleanroom.runner.docker_runner import DockerRunner, RunnerError
+
+        class PastCheck(Exception):
+            pass
+
+        for config, expected in (('{}', PastCheck), ('null', PastCheck), ('{"Volumes":null}', PastCheck),
+                                 ('{"Volumes":{"/data":{}}}', RunnerError)):
+            runner = object.__new__(DockerRunner)
+            runner.container_id, runner.image, runner.budget = None, "image", Mock()
+            runner.budget.remaining_seconds.return_value = 30
+            replies = [(0, f"sha256:{'a' * 64}|{config}".encode(), b""), PastCheck()]
+            with patch.object(DockerRunner, "_docker", side_effect=replies), patch("uuid.uuid4", side_effect=PastCheck):
+                with self.assertRaises(expected):
+                    runner.create()

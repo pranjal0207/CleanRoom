@@ -298,13 +298,14 @@ class DockerRunner:
             raise RunnerError("container already exists")
         lease_ends = time.time() + self.budget.remaining_seconds()
         _, image_metadata, _ = self._docker(
-            "image", "inspect", "--format", "{{.Id}}|{{json .Config.Volumes}}", self.image,
+            # Whole Config: newer Docker omits Volumes when empty, which breaks a .Config.Volumes template.
+            "image", "inspect", "--format", "{{.Id}}|{{json .Config}}", self.image,
             timeout=min(_CONTROL_TIMEOUT, self.budget.remaining_seconds()),
         )
-        image_id, _, volumes = image_metadata.decode().strip().partition("|")
+        image_id, _, config = image_metadata.decode().strip().partition("|")
         if not image_id.startswith("sha256:") or not _CONTAINER_ID.fullmatch(image_id[7:]):
             raise RunnerError("Docker did not return a verified image ID")
-        if json.loads(volumes):
+        if (json.loads(config) or {}).get("Volumes"):
             raise RunnerError("sandbox images may not declare volumes")
         self.image_id = image_id
         self._name = f"cleanroom-{uuid.uuid4().hex}"
