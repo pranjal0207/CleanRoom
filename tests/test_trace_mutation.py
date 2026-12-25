@@ -65,7 +65,7 @@ class TraceMutation(unittest.TestCase):
 
     def run_class(self, name, mutants, skip=()):
         """Apply every mutant in place (same inode, so the identity check is not what is tested)."""
-        stats = RESULTS.setdefault(name, {})
+        stats = RESULTS[name] = {}
         try:
             for data in mutants:
                 with open(self.path, "r+b") as f:
