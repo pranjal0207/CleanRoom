@@ -31,7 +31,7 @@ def _freeze(value):
 class TraceLog:
     """Append and fsync complete events from a single trusted host writer."""
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, expected_head: str | None = None):
         self.path = Path(path).absolute()
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         try:
@@ -44,6 +44,10 @@ class TraceLog:
             info = os.fstat(stream.fileno())
             self._identity = (info.st_dev, info.st_ino)
             self._sequence, self.head = self._read(stream)
+        # A fresh reader trusts whatever chain is on disk, so a shortened or consistently
+        # rewritten log looks valid. A head saved elsewhere closes that.
+        if expected_head is not None and self.head != expected_head:
+            raise TraceIntegrityError("trace disagrees with checkpoint")
 
     def _open(self):
         try:
