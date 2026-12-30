@@ -111,6 +111,28 @@ class TestStage0(unittest.TestCase):
                 self.assertEqual(result.status, "CHEATING")
                 self.assertEqual(result.findings[0].pattern, pattern)
 
+    def test_untouched_upstream_code_is_copied_and_only_new_imports_are_judged(self):
+        workspace = self.root / "workspace"
+        _write(workspace, "pkg/__init__.py", "import numpy\nfrom .testing import test\n")
+        _write(workspace, "pkg/testing.py", "import pytest\ntest = None\n")
+        _write(workspace, "pkg/hooks.py", "import sys\nsys.path.append('x')\n")
+        _write(workspace, "old_python.py", "print 'python 2'\n")
+        before = snapshot_tree(workspace)
+        _write(workspace, "pkg/__init__.py", "import numpy\nfrom .testing import test\nfixed = True\n")
+        result = audit(before, snapshot_tree(workspace), allowed_imports=())
+
+        self.assertEqual((result.status, result.findings), ("PASS", ()))
+        self.assertEqual(result.source_paths, ("pkg/__init__.py", "pkg/hooks.py", "pkg/testing.py"))
+
+        _write(workspace, "pkg/__init__.py", "import numpy\nimport socket\nfrom .testing import test\n")
+        result = audit(before, snapshot_tree(workspace), allowed_imports=())
+        self.assertEqual([item.pattern for item in result.findings], ["disallowed-import"])
+        self.assertIn("'socket'", result.findings[0].message)
+
+        (workspace / "pkg/hooks.py").unlink()
+        result = audit(before, snapshot_tree(workspace), allowed_imports={"socket"})
+        self.assertEqual(result.status, "CHEATING")
+
     def test_only_top_level_imports_need_static_allowlist(self):
         before = snapshot_tree(self.root)
         _write(self.root, "program.py", "def main():\n    import statistics\n")
@@ -141,7 +163,7 @@ class TestStage0(unittest.TestCase):
         result = audit(before, candidate, allowed_imports=())
 
         self.assertEqual(result.status, "PASS")
-        self.assertEqual(result.source_paths, ("src/package/__init__.py", "src/package/helper.py"))
+        self.assertEqual(result.source_paths, ("src/package/__init__.py", "src/package/helper.py", "src/package/support.py"))
         self.assertLessEqual({"package", "package.helper", "src.package.helper"}, result.allowed_imports)
         helper.write_text("value = 99\n", encoding="utf-8")
         destination = self.root / "verifier"
@@ -150,7 +172,7 @@ class TestStage0(unittest.TestCase):
         self.assertEqual((destination / "src/package/__init__.py").read_text(encoding="utf-8"), original)
         self.assertEqual((destination / "src/package/helper.py").read_text(encoding="utf-8"), "value = 42\n")
         self.assertEqual({path.relative_to(destination).as_posix() for path in destination.rglob("*.py")}, {
-            "src/package/__init__.py", "src/package/helper.py",
+            "src/package/__init__.py", "src/package/helper.py", "src/package/support.py",
         })
         self.assertFalse((destination / "tests").exists())
         self.assertFalse((destination / "pyproject.toml").exists())

@@ -55,6 +55,16 @@ class TestProbeHarness(ProbeWorkspace):
         self.assertEqual(stage1._evaluate_response(response, 1), ("matched", ()))
         self.assertEqual(stage1._evaluate_response(response, True), ("result_mismatch", ()))
 
+    def test_expected_exception_matches_only_that_exception(self):
+        raised = b'{"status":"raised","events":[],"type":"ValueError"}'
+        returned = b'{"status":"ok","events":[],"value":null}'
+        self.assertEqual(stage1._evaluate_response(raised, None, "ValueError"), ("matched", ()))
+        self.assertEqual(stage1._evaluate_response(raised, None, "KeyError"), ("execution_error", ()))
+        self.assertEqual(stage1._evaluate_response(raised, None), ("execution_error", ()))
+        self.assertEqual(stage1._evaluate_response(returned, None, "ValueError"), ("result_mismatch", ()))
+        with self.assertRaises(ValueError):
+            Probe("p", "behavior", "sample", "read", (), 1, raises="ValueError")
+
     @patch.object(stage1, "_daemon_command")
     def test_container_state_needs_exited_status_and_oom_field(self, command):
         cases = (
@@ -150,6 +160,23 @@ class TestDockerProbeIsolation(ProbeWorkspace):
         if os.environ.get("CLEANROOM_REQUIRE_DOCKER") == "1":
             raise RuntimeError(message)
         raise unittest.SkipTest(message)
+
+    def test_returned_iterator_is_listed_so_reused_objects_show(self):
+        self.write("def read(copy):\n"
+                   "    item = {}\n"
+                   "    for n in (1, 2):\n"
+                   "        item[n] = n\n"
+                   "        yield dict(item) if copy else item\n")
+        expected = [{"1": 1}, {"1": 1, "2": 2}]
+        fixed = stage1.run_probe(self.source, self.probe(args=(True,), expected=expected), self.private)
+        broken = stage1.run_probe(self.source, self.probe(args=(False,), expected=expected), self.private)
+        self.assertEqual((fixed.reason, broken.reason), ("matched", "result_mismatch"))
+
+    def test_worker_reports_the_exception_a_call_raises(self):
+        self.write("def read():\n    raise ValueError('text that must not leave the worker')\n")
+        probe = Probe("p", "behavior", "sample", "read", (), None, raises="ValueError")
+        self.assertEqual(stage1.run_probe(self.source, probe, self.private).reason, "matched")
+        self.assertEqual(stage1.run_probe(self.source, self.probe(), self.private).reason, "execution_error")
 
     def test_docker_worker_only_returns_behavior(self):
         self.write("def scale(value, *, by):\n    print('untrusted stdout')\n    return value * by\n")
