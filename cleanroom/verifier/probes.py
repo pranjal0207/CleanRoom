@@ -21,6 +21,7 @@ class Probe:
     args: tuple[Any, ...] | list[Any]
     expected: Any
     kwargs: dict[str, Any] = field(default_factory=dict)
+    raises: str | None = None  # name of the exception the call must raise; expected is then None
 
     def __post_init__(self) -> None:
         for label in (self.name, self.category):
@@ -34,6 +35,10 @@ class Probe:
             raise ValueError("Probe function must be a Python identifier")
         if type(self.args) not in (tuple, list) or type(self.kwargs) is not dict:
             raise ValueError("Probe requires positional and keyword arguments")
+        if self.raises is not None and (
+            type(self.raises) is not str or not self.raises.isidentifier() or self.expected is not None
+        ):
+            raise ValueError("A raising probe names one exception and expects no value")
         _validate_json(list(self.args))
         _validate_json(self.kwargs)
         _validate_json(self.expected)

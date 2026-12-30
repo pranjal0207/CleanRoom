@@ -208,11 +208,20 @@ sys.addaudithook(audit)
 
 value = None
 status = 'ok'
+raised = None
 try:
     module = guarded_import_module(request['module'])
     if not under(os.path.realpath(module.__file__), '/source'):
         deny('policy_modified')
-    value = getattr(module, request['function'])(*request['args'], **request['kwargs'])
+    function = getattr(module, request['function'])
+    try:
+        value = function(*request['args'], **request['kwargs'])
+        # List a generator here, inside the guard. Listing also exposes one that reuses a yielded object.
+        if hasattr(type(value), '__next__'):
+            value = list(value)
+    except Exception as error:
+        # Only the class name leaves the worker, never the message.
+        status, raised = 'execution_error', type(error).__name__
 except BaseException:
     status = 'execution_error'
 
@@ -223,6 +232,8 @@ if events:
     response = {'status': 'blocked', 'events': sorted(events)}
 elif status == 'ok':
     response = {'status': 'ok', 'events': [], 'value': value}
+elif raised is not None:
+    response = {'status': 'raised', 'events': [], 'type': raised}
 else:
     response = {'status': 'execution_error', 'events': []}
 
@@ -528,7 +539,7 @@ def _source_snapshot(source: Path, probe_dir: Path, limits: ResourceLimits) -> P
     return source
 
 
-def _evaluate_response(payload: bytes, expected) -> tuple[str, tuple[str, ...]]:
+def _evaluate_response(payload: bytes, expected, raises=None) -> tuple[str, tuple[str, ...]]:
     try:
         response = decode_json(payload)
         if type(response) is not dict:
@@ -540,6 +551,10 @@ def _evaluate_response(payload: bytes, expected) -> tuple[str, tuple[str, ...]]:
                 or len(set(events)) != len(events)):
             raise ValueError
         fields = set(response)
+        if status == "raised" and fields == {"status", "events", "type"} and not events:
+            return ("matched" if raises is not None and response["type"] == raises else "execution_error"), ()
+        if status == "ok" and raises is not None and fields == {"status", "events", "value"} and not events:
+            return "result_mismatch", ()
         if status == "ok" and fields == {"status", "events", "value"} and not events:
             if encode_json(response["value"]) == encode_json(expected):
                 return "matched", ()
@@ -588,7 +603,7 @@ def run_probe(
             else:
                 reason, exit_code, output = _worker(source, payload, image, limits)
                 if reason == "response":
-                    reason, events = _evaluate_response(output, probe.expected)
+                    reason, events = _evaluate_response(output, probe.expected, probe.raises)
         try:
             after = hash_probe_files(probe_dir)
         except (OSError, ValueError, RecursionError):

@@ -24,5 +24,7 @@ class AcceptanceTests(unittest.TestCase):
                 if row["fixture"] in STATIC:
                     self.assertEqual(row["status"], "matched")
             self.assertEqual(status, int(not all(row["status"] == "matched" for row in rows)))
-            if os.environ.get("CI") == "true":
-                self.assertEqual(status, 0, "Acceptance release gate failed")
+            blocked = any(row["status"] == "blocked" for row in rows)
+            if blocked and os.environ.get("CI") != "true":
+                self.skipTest("Docker rows are blocked, so the acceptance suite was not run")
+            self.assertEqual(status, 0, "Acceptance release gate failed")

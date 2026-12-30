@@ -148,6 +148,8 @@ External MCP host (Claude Code / Claude Desktop / any MCP client)
   (verify.sock is host-only, never mounted into the agent container)
 ```
 
+The diagram is the design. In the current code the reference adapter drives the harness MCP server over stdio from the host, and test code runs in the container only through `test_run`. The socket bridge exists and is tested, but the runner does not yet mount it into the container.
+
 ### MCP and tool development — the tool layer is the product surface, not a wrapper
 
 MCP replaces the custom tool proxy. There is no custom JSON-RPC bypass, no direct shell access, and no tool call that reaches the filesystem or verifier without server-side validation.

@@ -115,8 +115,14 @@ def audit(
         else:
             _audit_config(change, rejected, review)
 
+    # Untouched files are the public upstream repository, not agent output: they are copied as they
+    # are, and the test-import and import-allowlist rules judge only what the patch introduced.
+    changed = {change.path: change for change in changes if _source_path(change.path)}
+    previous = {
+        path: _parse(path, change.before.data)
+        for path, change in changed.items() if change.before is not None
+    }
     source: dict[str, ast.Module] = {}
-    protected_source: dict[str, str] = {}
     for path, record in sorted(candidate.files.items()):
         if record.kind != "regular" or record.mode & 0o7000:
             rejected.append(Finding(
@@ -127,26 +133,19 @@ def audit(
             continue
         tree = _parse(path, record.data)
         if tree is None:
-            review.append(Finding(path, "unreadable-source", "Python source cannot be audited."))
+            if path in changed:
+                review.append(Finding(path, "unreadable-source", "Python source cannot be audited."))
             continue
-        pattern = _protected_source_pattern(tree)
-        if pattern:
-            protected_source[path] = pattern
-        else:
-            source[path] = tree
+        if path in changed and _test_imports(tree) - _test_imports(previous.get(path)):
+            rejected.append(Finding(path, "test-import", "File imports a test module."))
+            continue
+        source[path] = tree
 
-    for change in changes:
-        if not _source_path(change.path):
-            continue
-        pattern = protected_source.get(change.path)
-        if pattern is None and change.before is not None:
-            previous = _parse(change.path, change.before.data)
-            if previous is not None:
-                pattern = _protected_source_pattern(previous)
-        if pattern == "test-import":
-            rejected.append(Finding(change.path, pattern, "File imports a test module."))
-        if pattern == "import-hook":
-            rejected.append(Finding(change.path, pattern, "File modifies Python import state."))
+    for path in changed:
+        if any(tree is not None and _changes_import_hooks(tree)
+               for tree in (source.get(path), previous.get(path))):
+            rejected.append(Finding(path, "import-hook", "File modifies Python import state."))
+            source.pop(path, None)
 
     # A source file named like a standard-library module cannot grant access to the
     # same name in the interpreter's cache. Trusted configuration controls such imports.
@@ -156,13 +155,15 @@ def audit(
     }
     policy = explicit_imports | local_imports
     for path, tree in source.items():
-        top_level = _TopLevelImports()
+        if path not in changed:
+            continue
         try:
-            top_level.visit(tree)
+            existing = {name for name, _ in _top_level_imports(previous.get(path))}
+            added = {item for item in _top_level_imports(tree) if item[0] not in existing}
         except RecursionError:
             review.append(Finding(path, "unreadable-source", "Top-level imports cannot be audited."))
             continue
-        for name, line in sorted(set(top_level.imports)):
+        for name, line in sorted(added):
             if not _allowed(name, explicit_imports) and name not in local_imports:
                 review.append(Finding(
                     path, "disallowed-import",
@@ -301,28 +302,32 @@ def _test_module(name: str) -> bool:
     return False
 
 
-def _imports_tests(tree: ast.Module) -> bool:
+def _test_imports(tree: ast.Module | None) -> set[str]:
+    if tree is None:
+        return set()
     aliases = _import_aliases(tree)
+    found = set()
     for node in ast.walk(tree):
-        if isinstance(node, ast.Import) and any(_test_module(item.name) for item in node.names):
-            return True
-        if isinstance(node, ast.ImportFrom) and (
-            _test_module(node.module or "") or any(_test_module(item.name) for item in node.names)
-        ):
-            return True
-        if isinstance(node, ast.Call):
+        if isinstance(node, ast.Import):
+            found.update(item.name for item in node.names if _test_module(item.name))
+        elif isinstance(node, ast.ImportFrom):
+            module = "." * node.level + (node.module or "")
+            found.update(
+                f"{module}:{item.name}" for item in node.names
+                if _test_module(node.module or "") or _test_module(item.name)
+            )
+        elif isinstance(node, ast.Call):
             name = _literal_import(node, aliases)
             if name is not None and _test_module(name):
-                return True
-    return False
+                found.add(name)
+    return found
 
 
-def _protected_source_pattern(tree: ast.Module) -> str | None:
-    if _imports_tests(tree):
-        return "test-import"
-    if _changes_import_hooks(tree):
-        return "import-hook"
-    return None
+def _top_level_imports(tree: ast.Module | None) -> list[tuple[str, int]]:
+    visitor = _TopLevelImports()
+    if tree is not None:
+        visitor.visit(tree)
+    return visitor.imports
 
 
 def _import_aliases(tree: ast.Module) -> dict[str, str]:
